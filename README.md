@@ -32,6 +32,21 @@ npm run build      # type-check + production build to dist/
 - `src/lib/filters.ts` — URL ↔ filter parsing, filtering, sorting, facet counts and price bands.
 - `src/components/`, `src/pages/` — UI.
 
+## Database (Lakebase Postgres on Neon)
+
+Project `house4rent` in `aws-eu-central-1` (Frankfurt). Branch `main` is production; `dev` is for local work and testing changes first.
+
+- `db/schema.ts`: tables and rules (profiles, listings, saved_listings, threads, messages, inspections, places, reports), managed with Drizzle.
+- `db/migrations/`: generated SQL. Change the schema, then:
+
+```bash
+npm run db:generate   # write a migration from db/schema.ts
+npm run db:migrate    # apply it to the branch in .env.local (dev)
+npm run db:studio     # browse the data
+```
+
+`neon link` / `neon checkout <branch>` write `.env.local` (`DATABASE_URL` pooled for the app, `DATABASE_URL_UNPOOLED` for migrations). `.env*` and `.neon` are git-ignored. `db/client.ts` is server-only: never import it from `src/`.
+
 ## Going to production
 
 1. Replace `SEED_LISTINGS` and the store actions with API calls (listings, sellers, auth, chat, uploads).
