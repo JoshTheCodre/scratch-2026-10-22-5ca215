@@ -3,6 +3,7 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-r
 import { ChevronLeft, ChevronRight, LayoutGrid, List, MapPinned, SearchX, SlidersHorizontal, Sparkles, X } from 'lucide-react'
 import { ALL_CATEGORIES, CATEGORIES, RETIRED_CATEGORIES, categoryBySlug, isCategorySlug } from '../data/categories'
 import { ALL_CITIES, isPlace, placeName } from '../data/locations'
+import { campusBySlug, otherCampuses, uniShort } from '../data/campuses'
 import { useStore } from '../lib/store'
 import { applyFilters, PAGE_SIZE, parseFilters, POSTED_OPTIONS, scopeListings, SORT_OPTIONS, sortListings, type Filters } from '../lib/filters'
 import { listingPath, naira, nairaCompact, plural, unitLabel } from '../lib/format'
@@ -28,9 +29,13 @@ function ListingsView({ city, category }: { city: string; category: string }) {
   const [sp, setSp] = useSearchParams()
   const f = useMemo(() => parseFilters(sp), [sp])
   const [pickLoc, setPickLoc] = useState(false)
+  /** Open the picker on the campus list (the "Near a campus" filter) rather than the place. */
+  const [pickCampus, setPickCampus] = useState(false)
   const [mobileFilters, setMobileFilters] = useState(false)
   const cat = categoryBySlug(category)
-  const place = f.area ? `${f.area}, ${placeName(city)}` : placeName(city)
+  const campus = campusBySlug(f.campus)
+  // "in Woji, Port Harcourt" or "near UNIPORT, Port Harcourt"
+  const place = f.area ? `in ${f.area}, ${placeName(city)}` : campus ? `near ${campus.short}, ${placeName(city)}` : `in ${placeName(city)}`
 
   const cityPool = useMemo(() => scopeListings(listings, city, ALL_CATEGORIES), [listings, city])
   const catPool = useMemo(() => scopeListings(listings, ALL_CITIES, category), [listings, category])
@@ -61,7 +66,7 @@ function ListingsView({ city, category }: { city: string; category: string }) {
     const steps: [string, Partial<Filters>][] = [
       [f.facilities.length ? `without ${f.facilities.join(', ')}` : '', { facilities: [] }],
       [f.furnishing.length || f.condition.length ? 'any condition or furnishing' : '', { furnishing: [], condition: [] }],
-      [f.area ? `anywhere in ${placeName(city)}` : '', { area: '' }],
+      [f.area || f.campus ? `anywhere in ${placeName(city)}` : '', { area: '', campus: '' }],
       [f.max !== undefined ? `up to ${nairaCompact(f.max * 1.3)}` : '', { max: f.max !== undefined ? f.max * 1.3 : undefined }],
       [f.types.length ? 'any property type' : '', { types: [] }],
       [f.beds.length || f.baths.length ? 'any number of rooms' : '', { beds: [], baths: [] }],
@@ -105,6 +110,7 @@ function ListingsView({ city, category }: { city: string; category: string }) {
   // Only filters the user added — the city and category already live in the title.
   const chips: { label: string; clear: () => void }[] = []
   if (f.area) chips.push({ label: f.area, clear: () => set({ area: undefined }) })
+  if (campus) chips.push({ label: `Near ${campus.short}`, clear: () => set({ campus: undefined }) })
   if (f.q) chips.push({ label: `“${f.q}”`, clear: () => set({ q: undefined }) })
   if (f.min !== undefined || f.max !== undefined)
     chips.push({ label: `${f.min !== undefined ? nairaCompact(f.min) : '₦0'} – ${f.max !== undefined ? nairaCompact(f.max) : 'any'}`, clear: () => set({ min: undefined, max: undefined }) })
@@ -121,7 +127,22 @@ function ListingsView({ city, category }: { city: string; category: string }) {
 
   const clearAll = () => navigate(`/${city}/${category}`)
   const sidebar = (
-    <FilterSidebar city={city} category={category} cityPool={cityPool} scope={scope} f={f} set={set} onPickLocation={() => setPickLoc(true)} />
+    <FilterSidebar
+      city={city}
+      category={category}
+      cityPool={cityPool}
+      scope={scope}
+      f={f}
+      set={set}
+      onPickLocation={() => {
+        setPickCampus(false)
+        setPickLoc(true)
+      }}
+      onPickCampus={() => {
+        setPickCampus(true)
+        setPickLoc(true)
+      }}
+    />
   )
 
   return (
@@ -132,9 +153,38 @@ function ListingsView({ city, category }: { city: string; category: string }) {
         <main className="listings-main">
           <header className="listings-head">
             <h1 className="page-title">
-              {cat ? cat.name : 'Property'} <span className="title-place">in {place}</span>
+              {cat ? cat.name : 'Property'} <span className="title-place">{place}</span>
             </h1>
-            <p className="muted">{plural(results.length, 'advert')}</p>
+            <p className="muted">
+              {plural(results.length, 'advert')}
+              {campus && (
+                <>
+                  {' · '}
+                  <Link to={`/flatmates?campus=${campus.slug}`} className="link-btn">
+                    Split the rent: find a flatmate near {campus.short}
+                  </Link>
+                </>
+              )}
+            </p>
+            {campus && otherCampuses(campus).length > 0 && (
+              <p className="muted small campus-also">
+                Other {uniShort(campus)} {otherCampuses(campus).length === 1 ? 'campus' : 'campuses'}:{' '}
+                {otherCampuses(campus).map((o, i, all) => {
+                  const next = new URLSearchParams(sp)
+                  next.set('campus', o.slug)
+                  next.delete('area')
+                  next.delete('page')
+                  return (
+                    <span key={o.slug}>
+                      {i > 0 && (i === all.length - 1 ? ' and ' : ', ')}
+                      <Link to={`/${o.city}/${category}?${next}`} className="link-btn">
+                        {o.site}
+                      </Link>
+                    </span>
+                  )
+                })}
+              </p>
+            )}
           </header>
 
           {like && (
@@ -324,10 +374,14 @@ function ListingsView({ city, category }: { city: string; category: string }) {
         onClose={() => setPickLoc(false)}
         pool={catPool}
         city={city}
-        onSelect={(c, area) => {
+        area={f.area || undefined}
+        campus={f.campus || undefined}
+        start={pickCampus ? 'campuses' : undefined}
+        onSelect={(c, area, campusSlug) => {
           setPickLoc(false)
           const next = new URLSearchParams(sp)
           area ? next.set('area', area) : next.delete('area')
+          campusSlug ? next.set('campus', campusSlug) : next.delete('campus')
           next.delete('page')
           navigate(`/${c}/${category}?${next}`)
         }}

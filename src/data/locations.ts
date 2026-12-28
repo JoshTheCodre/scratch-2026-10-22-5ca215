@@ -1,4 +1,5 @@
 import type { City, NgState, Zone } from '../types'
+import { CAMPUSES } from './campuses'
 
 // All 36 states + the FCT, each with its capital first and other major cities.
 // Coordinates are approximate city centres (used for the "approximate location" map);
@@ -10,7 +11,7 @@ export const DEFAULT_CITY = 'port-harcourt'
 type RawCity = Omit<City, 'state' | 'stateSlug'>
 const c = (slug: string, name: string, lat: number, lng: number, areas: string[]): RawCity => ({ slug, name, lat, lng, areas })
 
-const RAW: { slug: string; name: string; zone: Zone; cities: RawCity[] }[] = [
+const BASE: { slug: string; name: string; zone: Zone; cities: RawCity[] }[] = [
   { slug: 'abia-state', name: 'Abia', zone: 'SE', cities: [
     c('umuahia', 'Umuahia', 5.532, 7.486, ['Government Station', 'Ibeku', 'Afara', 'Ndume', 'Isi Court', 'Umuahia Town']),
     c('aba', 'Aba', 5.1066, 7.3667, ['Ogbor Hill', 'Ariaria', 'Eziukwu', 'Osisioma', 'Abayi', 'Asa Road']),
@@ -148,6 +149,26 @@ const RAW: { slug: string; name: string; zone: Zone; cities: RawCity[] }[] = [
   ] },
 ]
 
+// University towns added with the campus list. Each joins the end of its state's cities, and
+// demo adverts are made for them after everyone else's, so older demo adverts never change.
+const STUDENT_TOWNS: [state: string, city: RawCity][] = [
+  ['abia-state', c('uturu', 'Uturu', 5.81, 7.4, ['Uturu Town', 'Okigwe Road'])],
+  ['bayelsa-state', c('amassoma', 'Amassoma', 4.97, 6.11, ['Amassoma Town'])],
+  ['delta-state', c('abraka', 'Abraka', 5.789, 6.1, ['Abraka Town', 'Oria', 'Urhuoka', 'Ajalomi'])],
+  ['edo-state', c('ekpoma', 'Ekpoma', 6.743, 6.14, ['Ekpoma Town', 'Emaudo', 'Ujemen', 'Ihumudumu'])],
+  ['ekiti-state', c('oye-ekiti', 'Oye-Ekiti', 7.798, 5.328, ['Oye Town'])],
+  ['ekiti-state', c('ikole', 'Ikole-Ekiti', 7.798, 5.514, ['Ikole Town'])],
+  ['katsina-state', c('dutsin-ma', 'Dutsin-Ma', 12.454, 7.497, ['Dutsin-Ma Town'])],
+  ['kogi-state', c('anyigba', 'Anyigba', 7.492, 7.173, ['Anyigba Town'])],
+  ['ogun-state', c('ago-iwoye', 'Ago-Iwoye', 6.95, 3.917, ['Ago-Iwoye Town', 'Oru-Ijebu'])],
+  ['ondo-state', c('akungba', 'Akungba-Akoko', 7.473, 5.735, ['Akungba Town'])],
+  ['taraba-state', c('wukari', 'Wukari', 7.871, 9.778, ['Wukari Town'])],
+]
+/** Cities whose demo adverts come last (see STUDENT_TOWNS). */
+export const LATER_CITIES = STUDENT_TOWNS.map(([, x]) => x.slug)
+
+const RAW = BASE.map((s) => ({ ...s, cities: [...s.cities, ...STUDENT_TOWNS.filter(([st]) => st === s.slug).map(([, x]) => x)] }))
+
 export const STATES: NgState[] = RAW.map((s) => ({
   slug: s.slug,
   name: s.name,
@@ -156,7 +177,17 @@ export const STATES: NgState[] = RAW.map((s) => ({
   cities: s.cities.map((x) => x.slug),
 }))
 
-export const CITIES: City[] = RAW.flatMap((s) => s.cities.map((x) => ({ ...x, state: s.name, stateSlug: s.slug })))
+/** Each city's original area list. Demo adverts pick from these, so adding campus areas never moves them. */
+const SEED_AREAS = new Map(RAW.flatMap((s) => s.cities.map((x) => [x.slug, x.areas] as const)))
+export const seedAreas = (city: City) => SEED_AREAS.get(city.slug) ?? city.areas
+
+// Student neighbourhoods from campuses.ts join their city's areas (pickers, filters, search).
+export const CITIES: City[] = RAW.flatMap((s) =>
+  s.cities.map((x) => {
+    const extra = CAMPUSES.filter((c) => c.city === x.slug).flatMap((c) => c.areas)
+    return { ...x, areas: [...new Set([...x.areas, ...extra])], state: s.name, stateSlug: s.slug }
+  }),
+)
 
 /** Cities shown as quick links (header menu, footer, home). */
 export const POPULAR_CITIES = ['lagos', 'abuja', 'port-harcourt', 'ibadan', 'kano', 'enugu', 'benin-city', 'owerri', 'uyo', 'kaduna']
@@ -186,6 +217,12 @@ export function placeName(slug?: string) {
 
 /** Kept for existing callers — works for cities and states. */
 export const cityName = placeName
+
+/** Items grouped by state, states in A–Z order (a `first` state leads), for campus lists and selects. */
+export function groupByState<T>(items: T[], city: (t: T) => string, first?: string): [NgState, T[]][] {
+  const groups = STATES.map((st) => [st, items.filter((t) => cityIndex.get(city(t))?.stateSlug === st.slug)] as [NgState, T[]]).filter(([, list]) => list.length)
+  return first ? [...groups.filter(([st]) => st.slug === first), ...groups.filter(([st]) => st.slug !== first)] : groups
+}
 
 /** "Woji, Port Harcourt, Rivers" style line for a listing. */
 export function fullLocation(citySlug: string, area?: string) {

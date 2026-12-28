@@ -8,6 +8,27 @@
       "when": 1798355732528,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798464103272,
+      "tag": "0001_drop_agent_fee",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798464106200,
+      "tag": "0002_agent_fee_percent",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798470173728,
+      "tag": "0003_flatmates",
+      "breakpoints": true
     }
   ]
 }

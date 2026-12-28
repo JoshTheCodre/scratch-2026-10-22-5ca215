@@ -93,7 +93,27 @@ export function PlaceEditor({ open, onClose, place, defaultCity }: { open: boole
           Name
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder={NAME_HINT[label]} maxLength={60} />
         </label>
+        {/* State first, then only that state's cities. */}
         <div className="form-row pair">
+          <label>
+            State
+            <select
+              value={cityBySlug(city)?.stateSlug ?? ''}
+              onChange={(e) => {
+                const st = STATES.find((x) => x.slug === e.target.value)
+                if (!st) return
+                setCity(st.cities[0]!)
+                setArea('')
+                setGps(null)
+              }}
+            >
+              {STATES.map((s) => (
+                <option key={s.slug} value={s.slug}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </label>
           <label>
             City
             <select
@@ -104,17 +124,15 @@ export function PlaceEditor({ open, onClose, place, defaultCity }: { open: boole
                 setGps(null)
               }}
             >
-              {STATES.map((s) => (
-                <optgroup key={s.slug} label={s.label}>
-                  {s.cities.map((slug) => (
-                    <option key={slug} value={slug}>
-                      {cityBySlug(slug)?.name}
-                    </option>
-                  ))}
-                </optgroup>
+              {(STATES.find((x) => x.slug === cityBySlug(city)?.stateSlug)?.cities ?? []).map((slug) => (
+                <option key={slug} value={slug}>
+                  {cityBySlug(slug)?.name}
+                </option>
               ))}
             </select>
           </label>
+        </div>
+        <div className="form-row">
           <label>
             Area
             <select

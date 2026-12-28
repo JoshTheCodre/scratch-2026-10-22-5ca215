@@ -157,6 +157,8 @@ export interface ChatMessage {
   from: 'me' | 'them'
   text: string
   at: string
+  /** Sent automatically for the owner (demo replies, booking confirmations). */
+  auto?: boolean
 }
 
 export interface Thread {

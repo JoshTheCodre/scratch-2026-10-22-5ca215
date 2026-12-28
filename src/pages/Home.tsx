@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ArrowRight, BadgeCheck, MapPin, Search, ShieldCheck, Sparkles, TrendingUp } from 'lucide-react'
+import { ArrowRight, BadgeCheck, GraduationCap, MapPin, Search, ShieldCheck, Sparkles, TrendingUp, Users } from 'lucide-react'
 import { ALL_CATEGORIES, CATEGORIES } from '../data/categories'
-import { ALL_CITIES, DEFAULT_CITY, STATES, cityBySlug, inPlace, placeName } from '../data/locations'
+import { DEFAULT_CITY, inPlace, placeName } from '../data/locations'
 import { useStore } from '../lib/store'
 import { countBy, sortListings } from '../lib/filters'
-import { parseSearch, searchUrl, SEARCH_EXAMPLES } from '../lib/nlsearch'
+import { examplesFor, parseSearch, searchUrl } from '../lib/nlsearch'
 import { ListingCard } from '../components/ListingCard'
+import { PlaceField } from '../components/LocationPicker'
+import { CAMPUSES } from '../data/campuses'
 import { CATEGORY_ICONS, SAFETY_TIPS } from '../components/ui'
 
 export default function Home() {
@@ -38,6 +40,16 @@ export default function Home() {
     run(q)
   }
   const cityLabel = placeName(city)
+  // Example searches from the chosen place's own areas, so Abia never suggests Woji.
+  const examples = useMemo(() => examplesFor(city, listings, 4), [city, listings])
+
+  // Student housing: campuses in the chosen place first, then the busiest elsewhere.
+  const campusRows = useMemo(() => {
+    const rentals = listings.filter((l) => l.status === 'active' && l.category === 'houses-apartments-for-rent')
+    return CAMPUSES.map((c) => ({ c, n: rentals.filter((l) => l.city === c.city && c.areas.includes(l.area)).length, local: inPlace(c.city, city) }))
+      .sort((a, b) => Number(b.local) - Number(a.local) || b.n - a.n)
+      .slice(0, 8)
+  }, [listings, city])
 
   return (
     <div className="container home">
@@ -47,25 +59,13 @@ export default function Home() {
         </h1>
         <p>Rentals, homes for sale, land with verified titles, short lets and offices — straight from owners and trusted agents.</p>
         <form className="hero-search" onSubmit={submit} role="search">
-          <label className="hs-city">
+          <div className="hs-city">
             <MapPin size={18} />
-            <select value={city} onChange={(e) => setCity(e.target.value)} aria-label="City">
-              <option value={ALL_CITIES}>All Nigeria</option>
-              {STATES.map((s) => (
-                <optgroup key={s.slug} label={s.label}>
-                  <option value={s.slug}>All {s.label}</option>
-                  {s.cities.map((slug) => (
-                    <option key={slug} value={slug}>
-                      {cityBySlug(slug)?.name}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
-          </label>
+            <PlaceField value={city} onChange={setCity} pool={listings} className="hs-city-btn" label="City" />
+          </div>
           <label className="hs-q">
             <Search size={18} />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Describe it: “3 bed flat in Woji under 2.5m”" aria-label="Describe the property you want" enterKeyHint="search" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Describe it: “${examples[0] ?? '3 bed flat in Woji under 2.5m'}”`} aria-label="Describe the property you want" enterKeyHint="search" />
           </label>
           <button className="btn btn-accent">Search</button>
         </form>
@@ -81,7 +81,7 @@ export default function Home() {
         ) : (
           <div className="hero-examples">
             <span>Try:</span>
-            {SEARCH_EXAMPLES.slice(0, 4).map((ex) => (
+            {examples.map((ex) => (
               <button key={ex} type="button" onClick={() => run(ex)}>
                 {ex}
               </button>
@@ -132,6 +132,40 @@ export default function Home() {
           </div>
         </section>
       )}
+
+      <section className="block">
+        <div className="block-head">
+          <div>
+            <h2>Student housing near campus</h2>
+            <p className="muted">Rooms, self contains and flats in the areas students rent.</p>
+          </div>
+        </div>
+        <div className="area-chips">
+          {campusRows.map(({ c, n }) => (
+            <Link key={c.slug} to={`/${c.city}/houses-apartments-for-rent?campus=${c.slug}`} className="chip campus-chip" title={`${c.name}: ${c.areas.join(', ')}`}>
+              <GraduationCap size={15} /> {c.short} {n > 0 && <small>{n}</small>}
+            </Link>
+          ))}
+        </div>
+      </section>
+
+      <section className="card fm-band">
+        <span className="fm-band-icon">
+          <Users size={24} />
+        </span>
+        <div className="fm-band-copy">
+          <h2>Rent too much on your own?</h2>
+          <p className="muted">Find a flatmate to share a room, or someone to split the rent on a new place with.</p>
+        </div>
+        <div className="fm-band-actions">
+          <Link to="/flatmates" className="btn btn-primary">
+            Find a flatmate
+          </Link>
+          <Link to="/flatmates/new?kind=offer" className="btn btn-outline">
+            Post a room
+          </Link>
+        </div>
+      </section>
 
       {rentals.length > 0 && (
         <Shelf title="Fresh rentals" to={`/${city}/houses-apartments-for-rent?sort=newest`}>

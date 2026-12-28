@@ -19,6 +19,18 @@ import {
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core'
 import type { BookingStatus, CategorySlug, Condition, Furnishing, PlaceLabel, PriceUnit, SellerType, Tier } from '../src/types'
+import {
+  FLATMATE_KINDS,
+  FLATMATE_LIMITS as FM,
+  FLATMATE_STATUSES,
+  FLATMATE_TAGS,
+  GENDERS,
+  OCCUPATIONS,
+  OFFER_SPACES,
+  RENT_UNITS,
+  SPACES,
+  WANTED_GENDERS,
+} from '../src/lib/flatmates'
 
 // ── Allowed values. Kept in step with src/types.ts: a missing or extra value fails the type-check. ──
 
@@ -60,6 +72,8 @@ void exhaustive
 const oneOf = (col: AnyPgColumn, values: readonly string[]): SQL =>
   sql`${col} in (${sql.raw(values.map((v) => `'${v.replace(/'/g, "''")}'`).join(', '))})`
 const optionalOneOf = (col: AnyPgColumn, values: readonly string[]): SQL => sql`${col} is null or ${oneOf(col, values)}`
+/** A text[] literal for CHECK constraints. */
+const textArray = (values: readonly string[]): SQL => sql.raw(`array[${values.map((v) => `'${v.replace(/'/g, "''")}'`).join(', ')}]::text[]`)
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
 const updatedAt = () =>
@@ -132,7 +146,8 @@ export const listings = pgTable(
     /** Title document, e.g. "C of O". */
     document: text('document'),
     facilities: text('facilities').array().notNull().default(sql`'{}'::text[]`),
-    agentFee: naira('agent_fee'),
+    /** Agency fee as a percentage of the rent or price (Nigerian adverts quote e.g. 10%). */
+    agentFeePercent: doublePrecision('agent_fee_percent'),
     cautionFee: naira('caution_fee'),
     serviceCharge: naira('service_charge'),
     description: text('description').notNull(),
@@ -165,7 +180,7 @@ export const listings = pgTable(
     check('listings_price', sql`${t.price} > 0`),
     check(
       'listings_fees',
-      sql`coalesce(${t.agentFee}, 0) >= 0 and coalesce(${t.cautionFee}, 0) >= 0 and coalesce(${t.serviceCharge}, 0) >= 0`,
+      sql`coalesce(${t.agentFeePercent}, 0) between 0 and 100 and coalesce(${t.cautionFee}, 0) >= 0 and coalesce(${t.serviceCharge}, 0) >= 0`,
     ),
     check(
       'listings_rooms',
@@ -313,15 +328,84 @@ export const places = pgTable(
   ],
 )
 
+// ── Flatmates ──
+
+/** "I have a room to share" and "I need a room or someone to rent with". Public while active and not expired. */
+export const flatmatePosts = pgTable(
+  'flatmate_posts',
+  {
+    id: id(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    /** City slug from src/data/locations.ts. */
+    city: text('city').notNull(),
+    /** Null = anywhere in the city (seekers only). */
+    area: text('area'),
+    /** Campus slug from src/data/campuses.ts. */
+    campus: text('campus'),
+    space: text('space').notNull(),
+    /** Offers: what the flatmate pays. Seekers: their budget. */
+    rent: naira('rent').notNull(),
+    rentUnit: text('rent_unit').notNull(),
+    moveIn: date('move_in'),
+    gender: text('gender').notNull(),
+    wantedGender: text('wanted_gender').notNull(),
+    occupation: text('occupation').notNull(),
+    tags: text('tags').array().notNull().default(sql`'{}'::text[]`),
+    about: text('about').notNull(),
+    status: text('status').notNull().default('active'),
+    /** Newest first by this; renewing a post moves it back up. */
+    bumpedAt: timestamp('bumped_at', { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp('expires_at', { withTimezone: true })
+      .notNull()
+      .default(sql.raw(`now() + interval '${FM.days} days'`)),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    check('flatmate_posts_kind', oneOf(t.kind, FLATMATE_KINDS)),
+    check('flatmate_posts_space', oneOf(t.space, SPACES)),
+    // An offer is a real place: a room or bedspace in a named area.
+    check('flatmate_posts_offer', sql`${t.kind} <> 'offer' or (${oneOf(t.space, OFFER_SPACES)} and ${t.area} is not null)`),
+    check('flatmate_posts_rent_unit', oneOf(t.rentUnit, RENT_UNITS)),
+    check('flatmate_posts_gender', oneOf(t.gender, GENDERS)),
+    check('flatmate_posts_wanted_gender', oneOf(t.wantedGender, WANTED_GENDERS)),
+    check('flatmate_posts_occupation', oneOf(t.occupation, OCCUPATIONS)),
+    check('flatmate_posts_status', oneOf(t.status, FLATMATE_STATUSES)),
+    check('flatmate_posts_rent', sql`${t.rent} between ${sql.raw(String(FM.rentMin))} and ${sql.raw(String(FM.rentMax))}`),
+    check('flatmate_posts_about_length', sql`char_length(${t.about}) between ${sql.raw(String(FM.aboutMin))} and ${sql.raw(String(FM.aboutMax))}`),
+    check('flatmate_posts_tags', sql`cardinality(${t.tags}) <= ${sql.raw(String(FM.maxTags))} and ${t.tags} <@ ${textArray(FLATMATE_TAGS)}`),
+    index('flatmate_posts_browse_idx').on(t.city, t.bumpedAt.desc()).where(sql`${t.status} = 'active'`),
+    index('flatmate_posts_user_idx').on(t.userId),
+  ],
+)
+
+/** Who has asked for a poster's number: shown to the poster, and used to limit scraping. */
+export const flatmateContacts = pgTable(
+  'flatmate_contacts',
+  {
+    postId: bigint('post_id', { mode: 'number' })
+      .notNull()
+      .references(() => flatmatePosts.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.postId, t.userId] }), index('flatmate_contacts_user_idx').on(t.userId, t.createdAt)],
+)
+
 // ── Moderation ──
 
 export const reports = pgTable(
   'reports',
   {
     id: id(),
-    listingId: bigint('listing_id', { mode: 'number' })
-      .notNull()
-      .references(() => listings.id, { onDelete: 'cascade' }),
+    /** A report is about one advert or one flatmate post. */
+    listingId: bigint('listing_id', { mode: 'number' }).references(() => listings.id, { onDelete: 'cascade' }),
+    flatmatePostId: bigint('flatmate_post_id', { mode: 'number' }).references(() => flatmatePosts.id, { onDelete: 'cascade' }),
     /** Null when the reporter later deletes their account. */
     reporterId: text('reporter_id').references(() => profiles.id, { onDelete: 'set null' }),
     /** One of the reasons on the advert page, e.g. "Scam or fraud". */
@@ -334,9 +418,11 @@ export const reports = pgTable(
   },
   (t) => [
     check('reports_status', oneOf(t.status, REPORT_STATUSES)),
+    check('reports_target', sql`num_nonnulls(${t.listingId}, ${t.flatmatePostId}) = 1`),
     check('reports_reason_length', sql`char_length(${t.reason}) between 2 and 80`),
     check('reports_details_length', sql`${t.details} is null or char_length(${t.details}) <= 1000`),
     index('reports_open_idx').on(t.createdAt).where(sql`${t.status} = 'open'`),
     index('reports_listing_idx').on(t.listingId),
+    index('reports_flatmate_post_idx').on(t.flatmatePostId),
   ],
 )

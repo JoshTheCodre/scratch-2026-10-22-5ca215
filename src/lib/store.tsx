@@ -4,8 +4,11 @@ import { SEED_LISTINGS } from '../data/listings'
 import { RETIRED_CATEGORIES } from '../data/categories'
 import { sellerById } from '../data/sellers'
 import { bookingDateText } from './inspection'
+import { autoReply } from './autoreply'
+import { ApiError, authClient, authConfigured, authErrorMessage, getProfile, saveProfile, type Profile } from './auth'
 
-// Client-side store persisted to localStorage. Swap these actions for API calls later.
+// Accounts are real (Neon Auth + the House4Rent API). Everything else is still
+// client-side, persisted to localStorage, until it moves to the API.
 
 const KEY = 'h4r:v1:'
 
@@ -47,8 +50,15 @@ interface Store {
   listings: Listing[]
   byId: (id?: string) => Listing | undefined
   user: User | null
-  login: (u: Omit<User, 'sellerId'>) => void
-  logout: () => void
+  /** False until the saved session has been checked, so pages don't flash "signed out". */
+  authReady: boolean
+  /** Returns an error message to show, or null on success. */
+  signIn: (email: string, password: string) => Promise<string | null>
+  /** `error`: nothing was created. `notice`: the account exists but something needs attention. */
+  signUp: (input: { name: string; email: string; password: string; phone?: string }) => Promise<{ error: string | null; notice?: string }>
+  logout: () => Promise<void>
+  /** Saves name and phone to the account. Throws ApiError (e.g. phone_taken). */
+  updateProfile: (p: { name: string; phone?: string }) => Promise<void>
   saved: string[]
   toggleSave: (id: string) => void
   myAds: Listing[]
@@ -78,15 +88,13 @@ const migrateAds = (ads: Listing[]) =>
 
 const Ctx = createContext<Store | null>(null)
 
-const AUTO_REPLIES = [
-  'Hello! Yes, it is still available. When would you like to come for inspection?',
-  'Thanks for reaching out. The price is slightly negotiable after inspection.',
-  'Good day. I can show you the place tomorrow between 10am and 4pm. Does that work?',
-  'Noted. Please share your phone number and I will call you shortly.',
-]
 
 export function StoreProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = usePersisted<User | null>('user', null)
+  const session = authClient.useSession()
+  const sessionUser = session.data?.user ?? null
+  const [profile, setProfile] = useState<Profile | null>(null)
+  // Sign-up saves the profile itself (with the phone number), so the session effect waits for it.
+  const signingUp = useRef(false)
   const [saved, setSaved] = usePersisted<string[]>('saved', [])
   const [myAds, setMyAds] = usePersisted<Listing[]>('myAds', [], migrateAds)
   const [threads, setThreads] = usePersisted<Thread[]>('threads', [])
@@ -102,6 +110,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const listings = useMemo(() => [...myAds, ...SEED_LISTINGS], [myAds])
   const index = useMemo(() => new Map(listings.map((l) => [l.id, l])), [listings])
   const byId = useCallback((id?: string) => (id ? index.get(id) : undefined), [index])
+  // Latest adverts for reply timers.
+  const indexRef = useRef(index)
+  indexRef.current = index
 
   const toast = useCallback((text: string, tone: Toast['tone'] = 'ok') => {
     const id = ++toastId.current
@@ -109,8 +120,110 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3200)
   }, [])
 
-  const login = useCallback((u: Omit<User, 'sellerId'>) => setUser({ ...u, sellerId: 'me' }), [setUser])
-  const logout = useCallback(() => setUser(null), [setUser])
+  // The old demo sign-in kept a fake user here; it is no longer used.
+  useEffect(() => {
+    try {
+      localStorage.removeItem(KEY + 'user')
+    } catch {
+      /* storage blocked */
+    }
+  }, [])
+
+  // Load the signed-in person's profile, creating it if this account has none yet.
+  const sessionUserId = sessionUser?.id
+  const sessionUserName = sessionUser?.name
+  useEffect(() => {
+    if (!sessionUserId) {
+      setProfile(null)
+      return
+    }
+    if (signingUp.current) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        const p = await getProfile()
+        if (!cancelled) setProfile(p)
+      } catch (e) {
+        if (cancelled) return
+        if (e instanceof ApiError && e.status === 404) {
+          try {
+            const p = await saveProfile({ name: sessionUserName && sessionUserName.length >= 2 ? sessionUserName : 'House4Rent user' })
+            if (!cancelled) setProfile(p)
+          } catch (e2) {
+            if (!cancelled) toast(e2 instanceof Error ? e2.message : 'Couldn’t set up your profile', 'warn')
+          }
+        } else if (e instanceof ApiError && e.status === 403) {
+          await authClient.signOut().catch(() => {})
+          toast('This account has been suspended. Contact support if you think this is a mistake.', 'warn')
+        }
+        // Offline: stay signed in from the session; the profile loads next time.
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [sessionUserId, sessionUserName, toast])
+
+  const user = useMemo<User | null>(
+    () =>
+      sessionUser
+        ? {
+            name: profile?.name ?? sessionUser.name ?? '',
+            phone: profile?.phone ?? '',
+            email: profile?.email ?? sessionUser.email ?? undefined,
+            sellerId: 'me',
+          }
+        : null,
+    [sessionUser, profile],
+  )
+  const authReady = !authConfigured || !session.isPending
+
+  const signIn = useCallback(async (email: string, password: string) => {
+    if (!authConfigured) return 'Sign-in isn’t available right now. Please try again later.'
+    try {
+      const { error } = await authClient.signIn.email({ email: email.trim(), password })
+      return error ? authErrorMessage(error) : null
+    } catch {
+      return authErrorMessage(null)
+    }
+  }, [])
+
+  const signUp = useCallback(async (input: { name: string; email: string; password: string; phone?: string }) => {
+    if (!authConfigured) return { error: 'Sign-up isn’t available right now. Please try again later.' }
+    const name = input.name.trim().replace(/\s+/g, ' ')
+    signingUp.current = true
+    try {
+      const { error } = await authClient.signUp.email({ email: input.email.trim(), password: input.password, name })
+      if (error) return { error: authErrorMessage(error) }
+      try {
+        setProfile(await saveProfile({ name, phone: input.phone?.trim() || undefined }))
+        return { error: null }
+      } catch (e) {
+        // The account exists; save the profile without the number and say why.
+        if (e instanceof ApiError && (e.code === 'phone_taken' || e.code === 'invalid_phone')) {
+          setProfile(await saveProfile({ name }).catch(() => null))
+          return { error: null, notice: `${e.message} Your account was created without it.` }
+        }
+        return { error: null, notice: 'Your account was created, but your profile didn’t save. It will retry when you next sign in.' }
+      }
+    } catch {
+      return { error: authErrorMessage(null) }
+    } finally {
+      signingUp.current = false
+    }
+  }, [])
+
+  const updateProfile = useCallback(async (p: { name: string; phone?: string }) => {
+    setProfile(await saveProfile(p))
+  }, [])
+
+  const logout = useCallback(async () => {
+    try {
+      await authClient.signOut()
+    } finally {
+      setProfile(null)
+    }
+  }, [])
 
   const toggleSave = useCallback(
     (id: string) => {
@@ -143,9 +256,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const at = new Date().toISOString()
       setThreads((ts) => ts.map((t) => (t.id === threadId ? { ...t, messages: [...t.messages, { from: 'me', text, at }] } : t)))
       setTimeout(() => {
-        const reply = AUTO_REPLIES[Math.floor(Math.random() * AUTO_REPLIES.length)]!
         setThreads((ts) =>
-          ts.map((t) => (t.id === threadId ? { ...t, unread: t.unread + 1, messages: [...t.messages, { from: 'them', text: reply, at: new Date().toISOString() }] } : t)),
+          ts.map((t) => {
+            if (t.id !== threadId) return t
+            const last = [...t.messages].reverse().find((m) => m.from === 'them')?.text
+            const reply = autoReply(text, indexRef.current.get(t.listingId), last)
+            return { ...t, unread: t.unread + 1, messages: [...t.messages, { from: 'them' as const, text: reply, at: new Date().toISOString(), auto: true }] }
+          }),
         )
       }, 1400)
     },
@@ -183,7 +300,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setBookings((bs) => bs.map((b) => (b.id === booking.id && b.status === 'requested' ? { ...b, status: 'confirmed' } : b)))
         const reply = `Confirmed! See you on ${when}. Please call me when you get to the street and I will direct you.`
         setThreads((ts) =>
-          ts.map((t) => (t.listingId === input.listingId ? { ...t, unread: t.unread + 1, messages: [...t.messages, { from: 'them' as const, text: reply, at: new Date().toISOString() }] } : t)),
+          ts.map((t) => (t.listingId === input.listingId ? { ...t, unread: t.unread + 1, messages: [...t.messages, { from: 'them' as const, text: reply, at: new Date().toISOString(), auto: true }] } : t)),
         )
         const seller = sellerById(input.sellerId)
         toast(`${seller ? seller.name : 'The owner'} confirmed your inspection`)
@@ -207,7 +324,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const addRecent = useCallback((id: string) => setRecent((r) => [id, ...r.filter((x) => x !== id)].slice(0, 12)), [setRecent])
 
   const value: Store = {
-    listings, byId, user, login, logout, saved, toggleSave, myAds, addAd, updateAd, removeAd,
+    listings, byId, user, authReady, signIn, signUp, logout, updateProfile, saved, toggleSave, myAds, addAd, updateAd, removeAd,
     threads, openThread, sendMessage, markRead, recent, addRecent, toasts, toast,
     places, savePlace, removePlace, bookings, bookInspection, cancelBooking,
   }

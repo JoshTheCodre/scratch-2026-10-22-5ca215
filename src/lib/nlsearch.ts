@@ -1,6 +1,7 @@
 import type { CategorySlug, Listing, Place, PlaceLabel } from '../types'
 import { ALL_CATEGORIES, COMMERCIAL_TYPES, categoryBySlug } from '../data/categories'
-import { CITIES, STATES } from '../data/locations'
+import { ALL_CITIES, CITIES, STATES, cityBySlug, inPlace, stateBySlug } from '../data/locations'
+import { CAMPUSES, CAMPUS_KEYS, campusBySlug } from '../data/campuses'
 import { nairaCompact } from './format'
 
 // Turns "I want a 3 bedroom flat in Woji under 2.5m with parking" into filters.
@@ -9,6 +10,8 @@ import { nairaCompact } from './format'
 export interface ParsedSearch {
   place?: string
   area?: string
+  /** Campus slug: "near UNIPORT", "close to UI". */
+  campus?: string
   category?: CategorySlug
   types: string[]
   beds?: number
@@ -76,7 +79,7 @@ const AREA_KEYS: AreaKey[] = [
 ].sort((a, b) => b.key.length - a.key.length)
 
 // Area names that are also everyday words only count when their city is named too.
-const WORDY_AREAS = new Set(['challenge', 'presco', 'university area', 'gra', 'government station', 'high level'])
+const WORDY_AREAS = new Set(['challenge', 'presco', 'university area', 'gra', 'government station', 'high level', 'camp', 'stadium'])
 
 const CITY_KEYS = (
   [
@@ -224,6 +227,23 @@ export function parseSearch(text: string, listings: Listing[] = []): ParsedSearc
   const near = take(s, NEAR_RULE)
   if (near) out.near = NEAR_LABEL[near[3]!]
 
+  // Campuses before places, so "University of Port Harcourt" is the campus, not just the city.
+  const campusHit = CAMPUS_KEYS.find((k) => has(s.t, norm(k.key).trim()))
+  if (campusHit) {
+    let campus = campusHit.campus
+    cut(s, norm(campusHit.key).trim())
+    // "UNN … Enugu", "BUK old site": the town or campus name picks one of the university's campuses.
+    for (const sib of CAMPUSES.filter((c) => c.uni === campus.uni)) {
+      const word = sib.siteWords?.find((w) => has(s.t, norm(w).trim()))
+      if (word) {
+        campus = sib
+        cut(s, norm(word).trim())
+        break
+      }
+    }
+    out.campus = campus.slug
+  }
+
   // Places. Areas are found first so "Aba Road" (an area) never reads as the city Aba.
   const areaHits = AREA_KEYS.filter((a) => has(s.t, a.key))
   const insideArea = (key: string) => areaHits.some((a) => a.key !== key && has(` ${a.key} `, key))
@@ -248,6 +268,11 @@ export function parseSearch(text: string, listings: Listing[] = []): ParsedSearc
     cut(s, area.key)
   }
   if (city) out.place = city
+  // A campus fixes the city; a different area or city typed alongside it gives way.
+  if (out.campus) {
+    out.place = campusBySlug(out.campus)!.city
+    out.area = undefined
+  }
 
   // Bedrooms and bathrooms come before money, so "3 bedroom" is never ₦3.
   const beds = take(s, / (\d+|one|two|three|four|five|six|seven|single) ?(bed|beds|bedroom|bedrooms|bedroomed|br|bdr|bd|bedrm) /)
@@ -328,6 +353,8 @@ export function parseSearch(text: string, listings: Listing[] = []): ParsedSearc
   else if (deal === 'shortlet') out.category = 'short-let'
   else if (deal === 'sale') out.category = 'houses-apartments-for-sale'
   else if (deal === 'rent' || residential) out.category = 'houses-apartments-for-rent'
+  // Students naming a campus ("room near UNILAG", "hostel around OAU") are looking to rent.
+  else if (out.campus) out.category = 'houses-apartments-for-rent'
 
   const cat = categoryBySlug(out.category)
   out.types = cat ? list.filter((t) => cat.types.includes(t)) : []
@@ -363,7 +390,8 @@ export function parseSearch(text: string, listings: Listing[] = []): ParsedSearc
   if (cat && !(cat.group === 'venue' && out.types.length))
     u.push(!out.types.length ? cat.short : cat.deal === 'sale' ? 'for sale' : cat.deal === 'shortlet' ? cat.short.toLowerCase() : cat.group === 'land' ? 'for lease' : 'for rent')
   const placeLabel = out.area ?? (out.place ? CITIES.find((c) => c.slug === out.place)?.name ?? STATES.find((x) => x.slug === out.place)?.label : undefined)
-  if (placeLabel) u.push(`in ${placeLabel}`)
+  if (out.campus) u.push(`near ${campusBySlug(out.campus)!.short}`)
+  else if (placeLabel) u.push(`in ${placeLabel}`)
   if (out.baths) u.push(`${out.baths}+ bath`)
   const per = out.monthly && yearly ? ' a year' : ''
   if (out.min !== undefined && out.max !== undefined) u.push(`${nairaCompact(out.min)} – ${nairaCompact(out.max)}${per}`)
@@ -390,6 +418,7 @@ export function searchUrl(p: ParsedSearch, raw: string, fallbackPlace: string, p
     if (v.length) sp.set(k, v.join(','))
   }
   if (p.area) sp.set('area', p.area)
+  if (p.campus) sp.set('campus', p.campus)
   setList('type', p.types)
   if (p.beds) sp.set('beds', String(p.beds))
   if (p.baths) sp.set('baths', String(p.baths))
@@ -419,3 +448,132 @@ export const SEARCH_EXAMPLES = [
   'Furnished short let in Ikoyi',
   'Office space in Trans Amadi',
 ]
+
+// ── Example searches that fit the chosen place ──
+
+const TYPE_PHRASE: Record<string, string> = {
+  'Self Contain': 'self contain',
+  'Mini Flat': 'mini flat',
+  'Room & Parlour': 'room and parlour',
+  'Studio Apartment': 'studio apartment',
+  Apartment: 'flat',
+  Bungalow: 'bungalow',
+  Duplex: 'duplex',
+  'Detached Duplex': 'detached duplex',
+  'Semi-Detached Duplex': 'semi detached duplex',
+  'Terraced Duplex': 'terraced duplex',
+  'Block of Flats': 'block of flats',
+  Penthouse: 'penthouse',
+  'Office Space': 'office space',
+  Shop: 'shop',
+  Warehouse: 'warehouse',
+}
+const SMALL_HOMES = new Set(['Self Contain', 'Mini Flat', 'Room & Parlour', 'Studio Apartment'])
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
+
+/** A round budget a little above the price, written the way people type it: "400k", "2.5m". */
+function budget(price: number) {
+  const target = price * 1.05
+  const step = target < 1e6 ? 50e3 : target < 10e6 ? 500e3 : target < 100e6 ? 5e6 : 50e6
+  const v = Math.ceil(target / step) * step
+  return v >= 1e6 ? `${v / 1e6}m` : `${v / 1e3}k`
+}
+
+/** One sentence describing an advert in `where` (an area, or "area, City"), or null when its type has no everyday phrase. */
+function describe(l: Listing, where: string): string | null {
+  const phrase = TYPE_PHRASE[l.propertyType]
+  const at = /(road|street|way|avenue|expressway)$/i.test(where.split(',')[0]!) ? 'on' : 'in'
+  switch (l.category) {
+    case 'houses-apartments-for-rent':
+      if (!phrase) return null
+      if (SMALL_HOMES.has(l.propertyType)) return `${cap(phrase)} ${at} ${where} below ${budget(l.price)}`
+      return l.bedrooms ? `${l.bedrooms} bedroom ${phrase} ${at} ${where} under ${budget(l.price)}` : null
+    case 'houses-apartments-for-sale':
+      return phrase ? `${cap(phrase)} for sale ${at} ${where}` : null
+    case 'land-plots-for-sale':
+      return `Land ${at} ${where} ${l.document === 'C of O' ? 'with C of O ' : ''}under ${budget(l.price)}`
+    case 'short-let':
+      return `${l.furnishing === 'Furnished' ? 'Furnished short let' : 'Short let'} ${at} ${where}`
+    case 'commercial-property-for-rent':
+      return phrase ? `${cap(phrase)} ${at} ${where}` : null
+    default:
+      return null
+  }
+}
+
+/** True when the sentence search reads `text` as a search that finds `l`, with no words left over. */
+function finds(text: string, l: Listing, listings: Listing[]) {
+  const p = parseSearch(text, listings)
+  return (
+    p.keywords.length === 0 &&
+    p.place === l.city &&
+    p.area === l.area &&
+    (p.category === undefined || p.category === l.category) &&
+    (p.types.length === 0 || p.types.includes(l.propertyType)) &&
+    (p.beds === undefined || p.beds === l.bedrooms) &&
+    (p.max === undefined || p.max >= l.price) &&
+    (p.docs.length === 0 || (l.document !== undefined && p.docs.includes(l.document))) &&
+    (p.furnishing.length === 0 || (l.furnishing !== undefined && p.furnishing.includes(l.furnishing)))
+  )
+}
+
+const KIND_ORDER = ['houses-apartments-for-rent', 'land-plots-for-sale', 'houses-apartments-for-sale', 'short-let', 'commercial-property-for-rent']
+const KIND_PHRASE: Record<string, string> = {
+  'houses-apartments-for-rent': 'Houses for rent',
+  'land-plots-for-sale': 'Land for sale',
+  'houses-apartments-for-sale': 'Houses for sale',
+  'short-let': 'Short let',
+  'commercial-property-for-rent': 'Office space',
+}
+/** For a place with no adverts yet; these search the chosen place. */
+const ANYWHERE = ['Self contain below 300k', '2 bedroom flat under 1.5m', 'Land for sale with C of O', 'Furnished short let']
+
+/**
+ * Example searches for the chosen place ("nigeria", a state or a city), built from its own adverts
+ * and checked against the sentence search so each one finds something. `category` goes first when given.
+ */
+export function examplesFor(place: string, listings: Listing[], n = 4, category?: string): string[] {
+  if (place === ALL_CITIES || (!cityBySlug(place) && !stateBySlug(place))) return SEARCH_EXAMPLES.slice(0, n)
+  const here = listings.filter((l) => l.status === 'active' && inPlace(l.city, place))
+  const areaCount = new Map<string, number>()
+  for (const l of here) areaCount.set(`${l.city}|${l.area}`, (areaCount.get(`${l.city}|${l.area}`) ?? 0) + 1)
+  const busiest = [...here].sort((a, b) => (areaCount.get(`${b.city}|${b.area}`) ?? 0) - (areaCount.get(`${a.city}|${a.area}`) ?? 0))
+
+  const order = category && KIND_ORDER.includes(category) ? [category, ...KIND_ORDER.filter((k) => k !== category)] : KIND_ORDER
+  // Rentals give two examples: a flat or house, and a self contain or mini flat.
+  const slots: { cat: string; small?: boolean }[] = order.flatMap((cat) => (cat === 'houses-apartments-for-rent' ? [{ cat }, { cat, small: true }] : [{ cat }]))
+  const out: string[] = []
+  const usedAreas = new Set<string>()
+  for (const slot of slots) {
+    if (out.length >= n) break
+    const pool = busiest.filter((l) => l.category === slot.cat && (slot.small === undefined || SMALL_HOMES.has(l.propertyType) === slot.small))
+    // Prefer an area not used yet, so the examples show different neighbourhoods.
+    const ranked = [...pool.filter((l) => !usedAreas.has(l.area)), ...pool.filter((l) => usedAreas.has(l.area))].slice(0, 12)
+    pick: for (const l of ranked) {
+      // An area name some other city shares ("Tudun Wada") needs its city: "Tudun Wada, Gusau".
+      for (const where of [l.area, `${l.area}, ${cityBySlug(l.city)!.name}`]) {
+        const text = describe(l, where)
+        if (text && !out.includes(text) && finds(text, l, listings)) {
+          out.push(text)
+          usedAreas.add(l.area)
+          break pick
+        }
+      }
+    }
+  }
+
+  // Few adverts here: whole-town searches for the kinds of property it does have.
+  if (out.length < n) {
+    const cities = [...new Set(busiest.map((l) => l.city))]
+    for (const cat of order) {
+      if (out.length >= n) break
+      const city = cities.find((c) => here.some((l) => l.city === c && l.category === cat))
+      if (!city) continue
+      const text = `${KIND_PHRASE[cat]} in ${cityBySlug(city)!.name}`
+      const p = parseSearch(text, listings)
+      if (!out.includes(text) && p.place === city && p.keywords.length === 0 && (p.category === undefined || p.category === cat)) out.push(text)
+    }
+  }
+  for (const t of ANYWHERE) if (out.length < n && !out.includes(t)) out.push(t)
+  return out
+}

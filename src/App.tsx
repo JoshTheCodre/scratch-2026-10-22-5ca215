@@ -17,6 +17,10 @@ import NotFound from './pages/NotFound'
 import States from './pages/States'
 import MyPlaces from './pages/MyPlaces'
 import Inspections from './pages/Inspections'
+import Flatmates from './pages/Flatmates'
+import FlatmateDetail from './pages/FlatmateDetail'
+import FlatmatePost from './pages/FlatmatePost'
+import MyFlatmates from './pages/MyFlatmates'
 
 export default function App() {
   return (
@@ -33,12 +37,18 @@ export default function App() {
           <Route path="/messages/:threadId?" element={<Messages />} />
           <Route path="/login" element={<Auth mode="login" />} />
           <Route path="/register" element={<Auth mode="register" />} />
+          <Route path="/forgot-password" element={<Auth mode="reset" />} />
           <Route path="/agents" element={<Agents />} />
           <Route path="/price-check" element={<PriceCheck />} />
           <Route path="/states" element={<States />} />
           <Route path="/my-ads" element={<MyAds />} />
           <Route path="/places" element={<MyPlaces />} />
           <Route path="/inspections" element={<Inspections />} />
+          <Route path="/flatmates" element={<Flatmates />} />
+          <Route path="/flatmates/new" element={<FlatmatePost />} />
+          <Route path="/flatmates/mine" element={<MyFlatmates />} />
+          <Route path="/flatmates/:id" element={<FlatmateDetail />} />
+          <Route path="/flatmates/:id/edit" element={<FlatmatePost />} />
           <Route path="/about" element={<Info kind="about" />} />
           <Route path="/safety" element={<Info kind="safety" />} />
           <Route path="/terms" element={<Info kind="terms" />} />

@@ -121,7 +121,10 @@ export default function Messages() {
                 {active.messages.map((m, i) => (
                   <div key={i} className={`bubble ${m.from}`}>
                     <p>{m.text}</p>
-                    <small>{timeAgo(m.at)}</small>
+                    <small>
+                      {timeAgo(m.at)}
+                      {m.auto && <span className="bubble-auto"> · Automatic reply</span>}
+                    </small>
                   </div>
                 ))}
               </div>

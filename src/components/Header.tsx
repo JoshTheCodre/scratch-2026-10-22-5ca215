@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, useLocation, useMatch, useNavigate, useSearchParams } from 'react-router-dom'
-import { Award, Bookmark, CalendarDays, ChevronDown, Heart, LayoutGrid, LogOut, MapPinned, Menu, MessageCircle, Plus, Search, TrendingUp, User, X } from 'lucide-react'
+import { Award, Bookmark, CalendarDays, ChevronDown, Heart, LayoutGrid, LogOut, MapPinned, Menu, MessageCircle, Plus, Search, TrendingUp, User, Users, X } from 'lucide-react'
 import { ALL_CATEGORIES, CATEGORIES, categoryBySlug, isCategorySlug } from '../data/categories'
 import { ALL_CITIES, DEFAULT_CITY, POPULAR_CITIES, STATES, cityBySlug, isPlace } from '../data/locations'
 import type { CategorySlug } from '../types'
@@ -19,7 +19,12 @@ export function useListingScope() {
 
 export function Header() {
   const scope = useListingScope()
-  const { user, logout, threads, saved, listings, places, bookings } = useStore()
+  const { user, logout, toast, threads, saved, listings, places, bookings } = useStore()
+  const signOut = async () => {
+    setMenu(false)
+    await logout()
+    toast('Signed out')
+  }
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const [sp] = useSearchParams()
@@ -64,7 +69,7 @@ export function Header() {
   // On narrow screens the search box lives in its own row (or the hero on the home page).
   const isHome = pathname === '/'
   // Chat and forms are focused tasks — they skip the search row.
-  const showSubbar = !isHome && !['/messages', '/sell', '/login', '/register'].some((p) => pathname.startsWith(p))
+  const showSubbar = !isHome && !['/messages', '/sell', '/login', '/register', '/flatmates'].some((p) => pathname.startsWith(p))
   const focusSearch = () => {
     if (!isHome && !showSubbar) {
       navigate(`/${ALL_CITIES}/${ALL_CATEGORIES}`)
@@ -113,14 +118,15 @@ export function Header() {
                   <div className="dropdown">
                     <div className="dropdown-head">
                       <strong>{user.name}</strong>
-                      <small>{user.phone}</small>
+                      <small>{user.phone || user.email}</small>
                     </div>
                     <Link to="/my-ads"><LayoutGrid size={16} /> My adverts</Link>
                     <Link to="/saved"><Bookmark size={16} /> Saved adverts</Link>
                     <Link to="/messages"><MessageCircle size={16} /> Messages</Link>
                     <Link to="/inspections"><CalendarDays size={16} /> Inspections</Link>
                     <Link to="/places"><MapPinned size={16} /> My places</Link>
-                    <button onClick={logout}><LogOut size={16} /> Log out</button>
+                    <Link to="/flatmates/mine"><Users size={16} /> Flatmate posts</Link>
+                    <button onClick={signOut}><LogOut size={16} /> Log out</button>
                   </div>
                 )}
               </div>
@@ -165,7 +171,7 @@ export function Header() {
               <Avatar name={user.name} color="var(--accent)" size={44} />
               <div>
                 <strong>{user.name}</strong>
-                <small>{user.phone}</small>
+                <small>{user.phone || user.email}</small>
               </div>
             </div>
           )}
@@ -211,11 +217,12 @@ export function Header() {
           <Link to="/places" className="drawer-link"><MapPinned size={18} /> My places</Link>
           <Link to="/my-ads" className="drawer-link"><User size={18} /> My adverts</Link>
           <p className="drawer-label">Tools</p>
+          <Link to="/flatmates" className="drawer-link"><Users size={18} /> Find a flatmate</Link>
           <Link to="/agents" className="drawer-link"><Award size={18} /> Trusted agents</Link>
           <Link to="/price-check" className="drawer-link"><TrendingUp size={18} /> Price check</Link>
           <Link to="/sell" className="btn btn-accent block mt">Post a property</Link>
           {user && (
-            <button className="btn btn-ghost block mt" onClick={logout}>
+            <button className="btn btn-ghost block mt" onClick={signOut}>
               <LogOut size={17} /> Log out
             </button>
           )}

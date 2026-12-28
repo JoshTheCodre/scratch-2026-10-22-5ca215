@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Award, ChevronDown, ChevronRight, MapPin, Search, TrendingUp } from 'lucide-react'
+import { Award, ChevronDown, ChevronRight, GraduationCap, MapPin, Search, TrendingUp } from 'lucide-react'
 import type { Listing } from '../types'
 import { ALL_CATEGORIES, CATEGORIES, CONDITIONS, FURNISHING, LAND_DOCUMENTS, categoryBySlug } from '../data/categories'
 import { ALL_CITIES, cityName } from '../data/locations'
+import { campusBySlug } from '../data/campuses'
 import { applyFilters, countBy, POSTED_OPTIONS, priceBands, type Filters } from '../lib/filters'
 import { nairaCompact } from '../lib/format'
 import { sellerById } from '../data/sellers'
@@ -20,6 +21,8 @@ interface Props {
   f: Filters
   set: SetParams
   onPickLocation: () => void
+  /** Opens the campus list (any state). */
+  onPickCampus: () => void
 }
 
 function Section({ title, active, children, defaultOpen = true }: { title: string; active?: boolean; children: ReactNode; defaultOpen?: boolean }) {
@@ -73,8 +76,9 @@ function CheckList({ options, selected, counts, onChange, searchable }: { option
   )
 }
 
-export function FilterSidebar({ city, category, cityPool, scope, f, set, onPickLocation }: Props) {
+export function FilterSidebar({ city, category, cityPool, scope, f, set, onPickLocation, onPickCampus }: Props) {
   const cat = categoryBySlug(category)
+  const campus = campusBySlug(f.campus)
   const [min, setMin] = useState(f.min?.toString() ?? '')
   const [max, setMax] = useState(f.max?.toString() ?? '')
   const [showAllCats, setShowAllCats] = useState(false)
@@ -129,6 +133,15 @@ export function FilterSidebar({ city, category, cityPool, scope, f, set, onPickL
             {f.area ? `${f.area}, ` : ''}
             {city === ALL_CITIES ? 'All Nigeria' : cityName(city)}
           </span>
+        </span>
+        <ChevronRight size={18} />
+      </button>
+
+      <button className="fsec floc" onClick={onPickCampus}>
+        <GraduationCap size={18} />
+        <span>
+          <span className="floc-label">Near a campus</span>
+          <span className="floc-value">{campus ? (campus.site ? `${campus.short} · ${campus.site}` : campus.short) : 'Any university or polytechnic'}</span>
         </span>
         <ChevronRight size={18} />
       </button>

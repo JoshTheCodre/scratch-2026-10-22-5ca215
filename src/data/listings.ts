@@ -1,5 +1,5 @@
 import type { CategorySlug, City, Condition, Furnishing, Listing, PriceUnit, Tier, Zone } from '../types'
-import { STATES, cityBySlug, stateOfCity } from './locations'
+import { LATER_CITIES, STATES, cityBySlug, seedAreas, stateOfCity } from './locations'
 import { POOLS } from './images'
 import { LAND_DOCUMENTS } from './categories'
 import { slugify } from '../lib/format'
@@ -419,7 +419,7 @@ function pickCity() {
 }
 
 function makeListing(cat: GenKind, city: City, i: number, now: number): Listing {
-      const area = pick(city.areas)
+      const area = pick(seedAreas(city))
       const mult = (CITY_MULT[city.slug] ?? DEFAULT_MULT) * areaMult(area)
       let d: Draft
       let kind: Parameters<typeof photos>[0]
@@ -498,10 +498,12 @@ function generate(): Listing[] {
   }
   for (const st of STATES) {
     st.cities.forEach((slug, idx) => {
-      if (LAUNCH_CITIES.includes(slug)) return
+      if (LAUNCH_CITIES.includes(slug) || LATER_CITIES.includes(slug)) return
       for (const cat of idx === 0 ? CAPITAL_MIX : TOWN_MIX) out.push(makeListing(cat, cityBySlug(slug)!, i++, now))
     })
   }
+  // University towns added later go last, so every advert above keeps its id and details.
+  for (const slug of LATER_CITIES) for (const cat of TOWN_MIX) out.push(makeListing(cat, cityBySlug(slug)!, i++, now))
   return out
 }
 

@@ -28,6 +28,7 @@ npm run build      # type-check + production build to dist/
 ## Where things live
 
 - `src/data/` — categories, cities/areas, sellers, image pools and the seeded listing generator (`listings.ts`).
+- `src/data/campuses.ts` — universities and polytechnics. Each campus is its own entry with the neighbourhoods its students rent in; `uni` links a university's campuses (UNN Nsukka and UNN Enugu). The neighbourhood lists are a first pass: check them with local agents. A new university town goes in `STUDENT_TOWNS` in `locations.ts`, whose demo adverts are made last so existing ones never change. The API checks campus names, so redeploy it after editing this file.
 - `src/lib/store.tsx` — client state (user, saved, posted ads, chats, recently viewed) persisted to `localStorage`.
 - `src/lib/filters.ts` — URL ↔ filter parsing, filtering, sorting, facet counts and price bands.
 - `src/components/`, `src/pages/` — UI.
@@ -46,6 +47,25 @@ npm run db:studio     # browse the data
 ```
 
 `neon link` / `neon checkout <branch>` write `.env.local` (`DATABASE_URL` pooled for the app, `DATABASE_URL_UNPOOLED` for migrations). `.env*` and `.neon` are git-ignored. `db/client.ts` is server-only: never import it from `src/`.
+
+## Sign-in and API
+
+- **Neon Auth** (Managed Better Auth) holds accounts: email + password, password reset by emailed 6-digit code. Each Neon branch has its own users. Client: `src/lib/auth.ts`.
+- **API**: `api/index.ts`, a Neon Function (Hono) declared in `neon.ts`. Routes that touch private data verify the caller's Neon Auth JWT and only touch that user's rows; browsing flatmate posts is public. Allowed browser origins are `ALLOWED_ORIGINS` in `neon.ts`.
+- **Profiles**: signing up calls `PUT /me`, which creates the `profiles` row (name, optional phone stored as `+234…`).
+- **Flatmates** (`/flatmates` pages, `api/flatmates.ts`): real posts in Postgres. Rules shared by the form, API and database live in `src/lib/flatmates.ts`.
+  - Anyone can browse open posts; posting, "Show number" and reporting need an account. Posting needs a phone number on the profile.
+  - A post stays live 30 days and can be renewed in its last week; one person can have 3 live posts.
+  - Numbers are revealed to signed-in members only, at most 30 a day each, and each reveal is counted for the poster (`flatmate_contacts`).
+  - Reports go to the `reports` table (`flatmate_post_id`). Setting a post's `status` to `removed` takes it down.
+- **Public URLs** the browser needs live in `.env.development` (dev branch, `npm run dev`) and `.env.production` (main branch, Vercel builds). They are not secrets.
+
+```bash
+npm run neon:plan                              # dry run of neon.ts on the linked branch (dev)
+npm run neon:deploy                            # apply neon.ts to dev and refresh .env.local
+npx neon deploy --branch main --no-env-pull    # production; keeps .env.local on dev
+npx neon neon-auth domain add https://example.com --branch main   # allow a new site origin
+```
 
 ## Going to production
 

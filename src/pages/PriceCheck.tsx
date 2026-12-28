@@ -3,10 +3,11 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { TrendingUp } from 'lucide-react'
 import type { Listing } from '../types'
 import { ALL_CATEGORIES, CATEGORIES, categoryBySlug } from '../data/categories'
-import { ALL_CITIES, STATES, cityBySlug, cityName, inPlace } from '../data/locations'
+import { ALL_CITIES, cityName, inPlace } from '../data/locations'
 import { useStore } from '../lib/store'
 import { naira, nairaCompact, unitLabel } from '../lib/format'
 import { Breadcrumbs } from '../components/ui'
+import { PlaceField } from '../components/LocationPicker'
 
 const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b)
@@ -30,6 +31,8 @@ export default function PriceCheck() {
     setSp(next, { replace: true })
   }
 
+  // Counts in the location picker: this category, any place.
+  const catPool = useMemo(() => listings.filter((l) => l.status === 'active' && l.category === category), [listings, category])
   const pool = useMemo(
     () =>
       listings.filter(
@@ -70,22 +73,10 @@ export default function PriceCheck() {
       </div>
 
       <div className="card pc-filters">
-        <label>
-          City
-          <select value={city} onChange={(e) => update('city', e.target.value)}>
-            <option value={ALL_CITIES}>All Nigeria</option>
-            {STATES.map((s) => (
-              <optgroup key={s.slug} label={s.label}>
-                <option value={s.slug}>All {s.label}</option>
-                {s.cities.map((slug) => (
-                  <option key={slug} value={slug}>
-                    {cityBySlug(slug)?.name}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
-        </label>
+        <div className="pc-field">
+          <span>Location</span>
+          <PlaceField value={city} onChange={(v) => update('city', v)} pool={catPool} label="Location" />
+        </div>
         <label>
           Category
           <select value={category} onChange={(e) => update('category', e.target.value)}>

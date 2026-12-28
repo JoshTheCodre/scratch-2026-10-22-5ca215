@@ -2,6 +2,7 @@ import type { Listing } from '../types'
 import { ALL_CATEGORIES } from '../data/categories'
 import { inPlace } from '../data/locations'
 import { sellerById } from '../data/sellers'
+import { campusBySlug } from '../data/campuses'
 
 export type Sort = 'recommended' | 'newest' | 'price-asc' | 'price-desc'
 export type Posted = '' | '24h' | '7d' | '30d'
@@ -23,6 +24,8 @@ export const POSTED_OPTIONS: [Posted, string][] = [
 export interface Filters {
   q: string
   area: string
+  /** Campus slug: adverts in the neighbourhoods its students rent in. */
+  campus: string
   min?: number
   max?: number
   types: string[]
@@ -46,6 +49,7 @@ export function parseFilters(sp: URLSearchParams): Filters {
   return {
     q: sp.get('q') ?? '',
     area: sp.get('area') ?? '',
+    campus: campusBySlug(sp.get('campus')) ? sp.get('campus')! : '',
     min: num(sp.get('min')),
     max: num(sp.get('max')),
     types: list(sp, 'type'),
@@ -89,6 +93,10 @@ export function applyFilters(scope: Listing[], f: Filters, skip: (keyof Filters)
   return scope.filter((l) => {
     if (on('q') && f.q && !matchesQuery(l, f.q)) return false
     if (on('area') && f.area && l.area !== f.area) return false
+    if (on('campus') && f.campus) {
+      const c = campusBySlug(f.campus)
+      if (c && !(l.city === c.city && c.areas.includes(l.area))) return false
+    }
     if (on('min') && f.min !== undefined && l.price < f.min) return false
     if (on('max') && f.max !== undefined && l.price > f.max) return false
     if (on('types') && f.types.length && !f.types.includes(l.propertyType)) return false

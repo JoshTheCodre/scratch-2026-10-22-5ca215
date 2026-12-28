@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, ArrowRight, Check, ImagePlus, Trash2, Star } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, ImagePlus, LogIn, Trash2, Star } from 'lucide-react'
 import type { CategorySlug, Condition, Furnishing, Listing, PriceUnit } from '../types'
 import { CATEGORIES, COMMERCIAL_TYPES, CONDITIONS, FACILITIES, FURNISHING, LAND_DOCUMENTS, categoryBySlug } from '../data/categories'
 import { STATES, cityBySlug, stateBySlug, stateOfCity } from '../data/locations'
@@ -97,8 +97,32 @@ function shrink(file: File, max = 1100): Promise<string> {
   })
 }
 
+/** Posting needs an account, so ask before the form rather than losing photos at the end. */
 export default function PostAd() {
-  const { user, login, myAds, addAd, updateAd, toast } = useStore()
+  const { user, authReady } = useStore()
+  const [sp] = useSearchParams()
+  if (!authReady) return <div className="page-sell container"><p className="muted center">Loading…</p></div>
+  if (!user) {
+    const next = encodeURIComponent('/sell' + (sp.toString() ? '?' + sp.toString() : ''))
+    return (
+      <div className="page-sell container">
+        <div className="card sell-signin">
+          <LogIn size={28} />
+          <h1>Sign in to post a property</h1>
+          <p className="muted">Your adverts, messages from buyers and inspection bookings stay with your account.</p>
+          <div className="sell-signin-actions">
+            <Link to={`/login?next=${next}`} className="btn btn-primary lg">Sign in</Link>
+            <Link to={`/register?next=${next}`} className="btn btn-outline lg">Create an account</Link>
+          </div>
+        </div>
+      </div>
+    )
+  }
+  return <PostAdForm />
+}
+
+function PostAdForm() {
+  const { user, myAds, addAd, updateAd, toast } = useStore()
   const navigate = useNavigate()
   const [sp] = useSearchParams()
   const editing = myAds.find((a) => a.id === sp.get('edit'))
@@ -211,7 +235,6 @@ export default function PostAd() {
         return
       }
     }
-    if (!user) login({ name: d.name.trim(), phone: d.phone.trim() })
     const n = (v: string) => (v ? Number(v) : undefined)
     const listing: Listing = {
       id: editing?.id ?? `u${Date.now().toString(36)}`,
